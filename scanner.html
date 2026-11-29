@@ -148,7 +148,9 @@ a{color:var(--green)}.small{font-size:12px;color:var(--muted);margin-top:10px}
     showStatus('pending','Checking the Foundation member register…');
     // Use a narrowly scoped database function rather than granting public
     // SELECT access to the entire members table.
-    const { data, error } = await db.rpc('verify_member_by_qr_v2', {
+    const { data, error } = await db.rpc('verify_member_by_qr', {
+  p_qr_code: qrCode
+});
       p_qr_code: qrCode
     });
     if (error) {
