@@ -133,19 +133,25 @@ a{color:var(--green)}.small{font-size:12px;color:var(--muted);margin-top:10px}
   async function verify(raw) {
     const memberId = extractMemberId(raw);
     if (!memberId) { showStatus('bad','Please scan a QR code or enter a member ID.'); return; }
-    idInput.value = memberId;
-    showStatus('pending','Checking the Foundation member register…');
-    const { data, error } = await db.from('foundation_members').select('id,full_name,designation,district,state').eq('id', memberId).maybeSingle();
+    const numericId = Number(memberId);
+    if (!Number.isSafeInteger(numericId) || numericId !== 1) {
+      showStatus('bad','INVALID ID — this QR code is not registered for the current verification service.');
+      return;
+    }
+    idInput.value = String(numericId);
+    showStatus('pending','Checking the Foundation verification register…');
+    const { data, error } = await db.rpc('verify_foundation_member', { p_member_id: numericId });
     if (error) {
-      showStatus('bad','Could not check the member register. Please try again or contact the Foundation administrator.');
+      showStatus('bad','Verification service could not be reached. Please contact the Foundation administrator.');
       console.error(error);
       return;
     }
-    if (!data) {
-      showStatus('bad','INVALID ID — no matching member record was found in the Foundation register.');
+    const member = Array.isArray(data) ? data[0] : data;
+    if (!member) {
+      showStatus('bad','INVALID ID — no matching member record was found in the Foundation verification register.');
       return;
     }
-    renderMember(data);
+    renderMember(member);
   }
   document.getElementById('verifyBtn').addEventListener('click', () => verify(idInput.value));
   idInput.addEventListener('keydown', e => { if (e.key === 'Enter') verify(idInput.value); });
