@@ -94,14 +94,12 @@ a{color:var(--green)}.small{font-size:12px;color:var(--muted);margin-top:10px}
     const designation = first(row,['designation','role']) || 'Not recorded';
     const state = first(row,['state','member_state']) || 'Not recorded';
     const district = first(row,['district']) || 'Not recorded';
-    const cardNumber = first(row,['card_number']) || 'Not recorded';
     const photoHtml = '<div class="photo">Photo not available</div>';
     result.innerHTML = `<div class="status pending">RECORD FOUND — VALIDITY NOT CONFIRMED</div>
       <div class="member">${photoHtml}<div class="details"><h3>${esc(name)}</h3>
       <div class="detail"><b>Designation</b> ${esc(designation)}</div>
       <div class="detail"><b>State</b> ${esc(state)}</div>
       <div class="detail"><b>District</b> ${esc(district)}</div>
-      <div class="detail"><b>Card number</b> ${esc(cardNumber)}</div>
       <div class="detail"><b>Record ID</b> ${esc(row.id)}</div>
       </div></div>
       <p class="small">A matching member record was found. Active status and card expiry are not yet recorded by this verification page.</p>`;
@@ -111,21 +109,22 @@ a{color:var(--green)}.small{font-size:12px;color:var(--muted);margin-top:10px}
     if (!qrCode) { showStatus('bad','Please scan a QR code or enter its verification code.'); return; }
     codeInput.value = qrCode;
     showStatus('pending','Checking the Foundation member register…');
-    const { data, error } = await db
-      .from('foundation_members')
-      .select('id,full_name,designation,district,state,card_number')
-      .eq('qr_code', qrCode)
-      .maybeSingle();
+    // Use a narrowly scoped database function rather than granting public
+    // SELECT access to the entire members table.
+    const { data, error } = await db.rpc('verify_member_by_qr', {
+      p_qr_code: qrCode
+    });
     if (error) {
-      showStatus('bad','Could not check the member register. The public read policy or database connection may need administrator configuration.');
-      console.error(error);
+      showStatus('bad','Verification service is not ready or could not access the register. Please check the database function setup.');
+      console.error('ID verification error:', error);
       return;
     }
-    if (!data) {
+    const member = Array.isArray(data) ? data[0] : data;
+    if (!member) {
       showStatus('bad','INVALID QR CODE — no matching verification code was found in the Foundation register.');
       return;
     }
-    renderMember(data);
+    renderMember(member);
   }
   document.getElementById('verifyBtn').addEventListener('click', () => verify(codeInput.value));
   codeInput.addEventListener('keydown', e => { if (e.key === 'Enter') verify(codeInput.value); });
