@@ -70,7 +70,9 @@ a{color:var(--green)}.small{font-size:12px;color:var(--muted);margin-top:10px}
   // Public/publishable key for the Foundation's existing Supabase project.
   const SUPABASE_URL = 'https://djnpvkbtsrdtqmtyhlxh.supabase.co';
   const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_-_RhSHor2SVma-E6eGfxZA_kJEptNsU';
-  const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+  const db = window.supabase?.createClient
+    ? window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY)
+    : null;
   const result = document.getElementById('result');
   const codeInput = document.getElementById('qrCode');
   const message = document.getElementById('scanMessage');
@@ -146,11 +148,13 @@ a{color:var(--green)}.small{font-size:12px;color:var(--muted);margin-top:10px}
     if (!qrCode) { showStatus('bad','Please scan a QR code or enter its verification code.'); return; }
     codeInput.value = qrCode;
     showStatus('pending','Checking the Foundation member register…');
+    if (!db) {
+      showStatus('bad','The verification service could not load. Camera scanning is available, but database verification is temporarily unavailable.');
+      return;
+    }
     // Use a narrowly scoped database function rather than granting public
     // SELECT access to the entire members table.
-    const { data, error } = await db.rpc('verify_member_by_qr', {
-  p_qr_code: qrCode
-});
+    const { data, error } = await db.rpc('verify_member_by_qr_v2', {
       p_qr_code: qrCode
     });
     if (error) {
@@ -169,28 +173,48 @@ a{color:var(--green)}.small{font-size:12px;color:var(--muted);margin-top:10px}
   codeInput.addEventListener('keydown', e => { if (e.key === 'Enter') verify(codeInput.value); });
 
   document.getElementById('startBtn').addEventListener('click', async () => {
-    if (!window.Html5Qrcode) {
-      message.textContent = 'Scanner library could not load. Use the manual QR verification code field.';
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      message.textContent = 'Camera access is unavailable in this browser context. Open this page using https://nehrufoundation.in/scanner.html in your browser.';
       return;
     }
+    if (!window.Html5Qrcode) {
+      message.textContent = 'The QR scanner library could not load. Check your internet connection and reload the page.';
+      return;
+    }
+
+    startBtn.disabled = true;
+    message.textContent = 'Requesting access to the rear camera…';
+
     try {
       if (!scanner) scanner = new Html5Qrcode('reader');
-      const cameras = await Html5Qrcode.getCameras();
-      if (!cameras.length) throw new Error('No camera was found on this device.');
-      const preferred = cameras.find(c => /back|rear|environment/i.test(c.label)) || cameras[0];
-      await scanner.start(preferred.id, { fps: 10, qrbox: { width: 230, height: 230 } },
+
+      // Request the rear-facing camera directly. This avoids relying on camera
+      // enumeration, which can fail or return empty labels on some Android browsers.
+      await scanner.start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: { width: 230, height: 230 } },
         decodedText => {
           scanner.stop().catch(() => {});
-          document.getElementById('stopBtn').disabled = true;
-          document.getElementById('startBtn').disabled = false;
+          stopBtn.disabled = true;
+          startBtn.disabled = false;
+          message.textContent = 'QR code detected. Verifying member record…';
           verify(decodedText);
         },
-        () => {});
-      document.getElementById('stopBtn').disabled = false;
-      document.getElementById('startBtn').disabled = true;
+        () => {}
+      );
+
+      stopBtn.disabled = false;
       message.textContent = 'Camera is active. Point it at the member ID QR code.';
     } catch (error) {
-      message.textContent = error.message || 'Camera could not start. Check browser camera permission.';
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+      const name = error?.name || 'CameraError';
+      const detail = error?.message || 'No additional browser error details were provided.';
+      console.error('Nehru Foundation camera start failed:', error);
+      message.textContent = `${name}: ${detail}`;
     }
   });
   document.getElementById('stopBtn').addEventListener('click', async () => {
