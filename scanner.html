@@ -44,7 +44,7 @@ a{color:var(--green)}.small{font-size:12px;color:var(--muted);margin-top:10px}
 <main>
   <section class="panel">
     <h2>Scan a member ID card</h2>
-    <p class="hint">Allow camera access and hold the QR code inside the frame. You can also enter the member ID manually.</p>
+    <p class="hint">Allow camera access and hold the QR code inside the frame. You can also enter the QR verification code manually.</p>
     <div id="reader"></div>
     <div class="actions">
       <button id="startBtn" type="button">Start camera scanner</button>
@@ -54,9 +54,9 @@ a{color:var(--green)}.small{font-size:12px;color:var(--muted);margin-top:10px}
   </section>
 
   <section class="panel">
-    <h2>Verify by member ID</h2>
-    <p class="hint">Enter the member record ID encoded in the QR code.</p>
-    <input id="memberId" type="text" autocomplete="off" placeholder="Paste or enter member ID">
+    <h2>Verify by QR verification code</h2>
+    <p class="hint">Enter the unique verification code stored on the member's registered ID card.</p>
+    <input id="qrCode" type="text" autocomplete="off" placeholder="Paste or enter QR verification code">
     <button id="verifyBtn" type="button">Verify ID card</button>
     <div id="result" aria-live="polite"></div>
   </section>
@@ -67,12 +67,12 @@ a{color:var(--green)}.small{font-size:12px;color:var(--muted);margin-top:10px}
   'use strict';
   document.getElementById('year').textContent = new Date().getFullYear();
 
-  // Same public Supabase project and publishable key used by the Foundation website.
+  // Public/publishable key for the Foundation's existing Supabase project.
   const SUPABASE_URL = 'https://djnpvkbtsrdtqmtyhlxh.supabase.co';
-  const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_7VR_UZSlltw7ef59nE079g_C_DDyPFY';
+  const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_-_RhSHor2SVma-E6eGfxZA_kJEptNsU';
   const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
   const result = document.getElementById('result');
-  const idInput = document.getElementById('memberId');
+  const codeInput = document.getElementById('qrCode');
   const message = document.getElementById('scanMessage');
   let scanner = null;
 
@@ -86,79 +86,53 @@ a{color:var(--green)}.small{font-size:12px;color:var(--muted);margin-top:10px}
     }
     return '';
   };
-  function extractMemberId(raw) {
-    const value = String(raw || '').trim();
-    if (!value) return '';
-    try {
-      const url = new URL(value);
-      const fromQuery = url.searchParams.get('id') || url.searchParams.get('member') || url.searchParams.get('member_id');
-      if (fromQuery) return fromQuery.trim();
-      const last = url.pathname.split('/').filter(Boolean).pop();
-      return last || '';
-    } catch (_) {
-      return value.replace(/^member:/i, '').trim();
-    }
-  }
   function showStatus(kind, text) {
     result.innerHTML = `<div class="status ${kind}">${esc(text)}</div>`;
-  }
-  function dateValue(row) {
-    return first(row, ['valid_until','validity_end','expiry_date','expires_at','valid_upto','validity']);
   }
   function renderMember(row) {
     const name = first(row,['full_name','name','member_name']) || 'Name not recorded';
     const designation = first(row,['designation','role']) || 'Not recorded';
     const state = first(row,['state','member_state']) || 'Not recorded';
     const district = first(row,['district']) || 'Not recorded';
-    const reg = row.id;
-    const expiry = '';
-    const inactive = false;
-    const knownActive = false;
-    let kind = 'pending', headline = 'RECORD FOUND — VALIDITY NOT CONFIRMED';
-    if (inactive) { kind = 'bad'; headline = 'INVALID / INACTIVE ID CARD'; }
-    else if (knownActive && expiry) { kind = 'good'; headline = 'VERIFIED — ACTIVE MEMBER'; }
-    else if (knownActive) { kind = 'pending'; headline = 'MEMBER RECORD VERIFIED — EXPIRY NOT RECORDED'; }
+    const cardNumber = first(row,['card_number']) || 'Not recorded';
     const photoHtml = '<div class="photo">Photo not available</div>';
-    result.innerHTML = `<div class="status ${kind}">${headline}</div>
+    result.innerHTML = `<div class="status pending">RECORD FOUND — VALIDITY NOT CONFIRMED</div>
       <div class="member">${photoHtml}<div class="details"><h3>${esc(name)}</h3>
       <div class="detail"><b>Designation</b> ${esc(designation)}</div>
       <div class="detail"><b>State</b> ${esc(state)}</div>
       <div class="detail"><b>District</b> ${esc(district)}</div>
-      <div class="detail"><b>Registration / ID</b> ${esc(reg)}</div>
-      <div class="detail"><b>Validity</b> Not yet recorded in the current member register</div>
+      <div class="detail"><b>Card number</b> ${esc(cardNumber)}</div>
       <div class="detail"><b>Record ID</b> ${esc(row.id)}</div>
       </div></div>
-      <p class="small">Verification is based on the Foundation's current member record. A record without an active-status and validity date is not shown as fully valid.</p>`;
+      <p class="small">A matching member record was found. Active status and card expiry are not yet recorded by this verification page.</p>`;
   }
   async function verify(raw) {
-    const memberId = extractMemberId(raw);
-    if (!memberId) { showStatus('bad','Please scan a QR code or enter a member ID.'); return; }
-    const numericId = Number(memberId);
-    if (!Number.isSafeInteger(numericId) || numericId !== 1) {
-      showStatus('bad','INVALID ID — this QR code is not registered for the current verification service.');
-      return;
-    }
-    idInput.value = String(numericId);
-    showStatus('pending','Checking the Foundation verification register…');
-    const { data, error } = await db.rpc('verify_foundation_member', { p_member_id: numericId });
+    const qrCode = String(raw || '').trim();
+    if (!qrCode) { showStatus('bad','Please scan a QR code or enter its verification code.'); return; }
+    codeInput.value = qrCode;
+    showStatus('pending','Checking the Foundation member register…');
+    const { data, error } = await db
+      .from('foundation_members')
+      .select('id,full_name,designation,district,state,card_number')
+      .eq('qr_code', qrCode)
+      .maybeSingle();
     if (error) {
-      showStatus('bad','Verification service could not be reached. Please contact the Foundation administrator.');
+      showStatus('bad','Could not check the member register. The public read policy or database connection may need administrator configuration.');
       console.error(error);
       return;
     }
-    const member = Array.isArray(data) ? data[0] : data;
-    if (!member) {
-      showStatus('bad','INVALID ID — no matching member record was found in the Foundation verification register.');
+    if (!data) {
+      showStatus('bad','INVALID QR CODE — no matching verification code was found in the Foundation register.');
       return;
     }
-    renderMember(member);
+    renderMember(data);
   }
-  document.getElementById('verifyBtn').addEventListener('click', () => verify(idInput.value));
-  idInput.addEventListener('keydown', e => { if (e.key === 'Enter') verify(idInput.value); });
+  document.getElementById('verifyBtn').addEventListener('click', () => verify(codeInput.value));
+  codeInput.addEventListener('keydown', e => { if (e.key === 'Enter') verify(codeInput.value); });
 
   document.getElementById('startBtn').addEventListener('click', async () => {
     if (!window.Html5Qrcode) {
-      message.textContent = 'Scanner library could not load. Use the manual member ID field.';
+      message.textContent = 'Scanner library could not load. Use the manual QR verification code field.';
       return;
     }
     try {
@@ -189,11 +163,6 @@ a{color:var(--green)}.small{font-size:12px;color:var(--muted);margin-top:10px}
     document.getElementById('startBtn').disabled = false;
     message.textContent = 'Camera scanner stopped.';
   });
-
-  // If the QR is opened directly by the phone camera, verify the member automatically.
-  const params = new URLSearchParams(location.search);
-  const directId = params.get('id') || params.get('member') || params.get('member_id');
-  if (directId) verify(directId);
 })();
 </script>
 </body>
