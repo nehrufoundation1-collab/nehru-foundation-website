@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#102b4e">
+<title>Official ID Verification | Nehru Foundation</title>
+<style>
+:root{--navy:#102b4e;--green:#176b4d;--gold:#d8ad55;--ink:#203047;--muted:#64748b;--line:#dce4ed;--bg:#f3f6fa}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Arial,sans-serif}
+header{background:linear-gradient(120deg,#102b4e,#174c70);color:#fff;padding:25px 18px;text-align:center;border-bottom:4px solid var(--gold)}
+header .mark{width:58px;height:58px;border:2px solid #e7c777;border-radius:50%;display:grid;place-items:center;margin:0 auto 10px;font-size:27px}
+header h1{font-size:clamp(21px,4vw,30px);margin:0}header p{margin:6px 0 0;color:#e5edf5}
+main{max-width:760px;margin:25px auto;padding:0 14px 40px}
+.panel{background:#fff;border:1px solid var(--line);border-radius:17px;padding:20px;margin:0 0 16px;box-shadow:0 8px 28px #102b4e0b}
+h2{font-size:20px;color:var(--navy);margin:0 0 8px}.hint{color:var(--muted);font-size:14px;margin:0 0 15px}
+#reader{width:100%;max-width:480px;margin:12px auto;border-radius:12px;overflow:hidden}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+button,.btn{border:0;border-radius:10px;padding:12px 17px;background:var(--green);color:#fff;font-weight:700;font-size:15px;cursor:pointer}
+button.secondary{background:#e9eff5;color:var(--navy)}button:disabled{opacity:.55;cursor:not-allowed}
+input{width:100%;padding:13px;border:1px solid #cbd5e1;border-radius:10px;font:inherit;margin:6px 0}
+.status{padding:13px;border-radius:11px;margin-top:14px;font-weight:700}
+.status.good{background:#eaf7ef;color:#176b3a;border:1px solid #b8e1c6}
+.status.bad{background:#fff0ef;color:#a3211b;border:1px solid #f2c4c0}
+.status.pending{background:#fff8e7;color:#825b0b;border:1px solid #f0dfac}
+.member{display:grid;grid-template-columns:112px 1fr;gap:16px;align-items:start;margin-top:16px}
+.photo{width:112px;height:132px;border-radius:10px;background:#eef2f6;object-fit:cover;display:grid;place-items:center;color:#8290a0;font-size:13px;text-align:center}
+.details{min-width:0}.details h3{margin:0 0 8px;color:var(--navy);font-size:21px}
+.detail{padding:7px 0;border-bottom:1px solid #edf1f5;font-size:14px;overflow-wrap:anywhere}
+.detail b{display:inline-block;min-width:125px;color:#536477}
+footer{text-align:center;color:var(--muted);font-size:13px;padding:15px}
+a{color:var(--green)}.small{font-size:12px;color:var(--muted);margin-top:10px}
+@media(max-width:460px){.member{grid-template-columns:82px 1fr}.photo{width:82px;height:104px}.detail b{min-width:105px}.panel{padding:16px}}
+</style>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+<header>
+  <div class="mark" aria-hidden="true">✦</div>
+  <h1>Nehru Foundation</h1>
+  <p>All India Nehru Brigade · Official ID Verification Portal</p>
+</header>
+<main>
+  <section class="panel">
+    <h2>Scan a member ID card</h2>
+    <p class="hint">Allow camera access and hold the QR code inside the frame. You can also enter the member ID manually.</p>
+    <div id="reader"></div>
+    <div class="actions">
+      <button id="startBtn" type="button">Start camera scanner</button>
+      <button id="stopBtn" class="secondary" type="button" disabled>Stop camera</button>
+    </div>
+    <p id="scanMessage" class="small" aria-live="polite">Camera scanning works on the secure website (HTTPS).</p>
+  </section>
+
+  <section class="panel">
+    <h2>Verify by member ID</h2>
+    <p class="hint">Enter the member record ID encoded in the QR code.</p>
+    <input id="memberId" type="text" autocomplete="off" placeholder="Paste or enter member ID">
+    <button id="verifyBtn" type="button">Verify ID card</button>
+    <div id="result" aria-live="polite"></div>
+  </section>
+  <footer>© <span id="year"></span> Nehru Foundation (All India Nehru Brigade)<br><a href="https://nehrufoundation.in/">Official website: nehrufoundation.in</a></footer>
+</main>
+<script>
+(() => {
+  'use strict';
+  document.getElementById('year').textContent = new Date().getFullYear();
+
+  // Same public Supabase project and publishable key used by the Foundation website.
+  const SUPABASE_URL = 'https://djnpvkbtsrdtqmtyhlxh.supabase.co';
+  const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_7VR_UZSlltw7ef59nE079g_C_DDyPFY';
+  const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+  const result = document.getElementById('result');
+  const idInput = document.getElementById('memberId');
+  const message = document.getElementById('scanMessage');
+  let scanner = null;
+
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  }[c]));
+  const first = (row, keys) => {
+    for (const key of keys) {
+      const value = row?.[key];
+      if (value !== undefined && value !== null && String(value).trim() !== '') return value;
+    }
+    return '';
+  };
+  function extractMemberId(raw) {
+    const value = String(raw || '').trim();
+    if (!value) return '';
+    try {
+      const url = new URL(value);
+      const fromQuery = url.searchParams.get('id') || url.searchParams.get('member') || url.searchParams.get('member_id');
+      if (fromQuery) return fromQuery.trim();
+      const last = url.pathname.split('/').filter(Boolean).pop();
+      return last || '';
+    } catch (_) {
+      return value.replace(/^member:/i, '').trim();
+    }
+  }
+  function showStatus(kind, text) {
+    result.innerHTML = `<div class="status ${kind}">${esc(text)}</div>`;
+  }
+  function dateValue(row) {
+    return first(row, ['valid_until','validity_end','expiry_date','expires_at','valid_upto','validity']);
+  }
+  function renderMember(row) {
+    const name = first(row,['full_name','name','member_name']) || 'Name not recorded';
+    const designation = first(row,['designation','role']) || 'Not recorded';
+    const state = first(row,['state','member_state']) || 'Not recorded';
+    const district = first(row,['district']) || 'Not recorded';
+    const reg = row.id;
+    const expiry = '';
+    const inactive = false;
+    const knownActive = false;
+    let kind = 'pending', headline = 'RECORD FOUND — VALIDITY NOT CONFIRMED';
+    if (inactive) { kind = 'bad'; headline = 'INVALID / INACTIVE ID CARD'; }
+    else if (knownActive && expiry) { kind = 'good'; headline = 'VERIFIED — ACTIVE MEMBER'; }
+    else if (knownActive) { kind = 'pending'; headline = 'MEMBER RECORD VERIFIED — EXPIRY NOT RECORDED'; }
+    const photoHtml = '<div class="photo">Photo not available</div>';
+    result.innerHTML = `<div class="status ${kind}">${headline}</div>
+      <div class="member">${photoHtml}<div class="details"><h3>${esc(name)}</h3>
+      <div class="detail"><b>Designation</b> ${esc(designation)}</div>
+      <div class="detail"><b>State</b> ${esc(state)}</div>
+      <div class="detail"><b>District</b> ${esc(district)}</div>
+      <div class="detail"><b>Registration / ID</b> ${esc(reg)}</div>
+      <div class="detail"><b>Validity</b> Not yet recorded in the current member register</div>
+      <div class="detail"><b>Record ID</b> ${esc(row.id)}</div>
+      </div></div>
+      <p class="small">Verification is based on the Foundation's current member record. A record without an active-status and validity date is not shown as fully valid.</p>`;
+  }
+  async function verify(raw) {
+    const memberId = extractMemberId(raw);
+    if (!memberId) { showStatus('bad','Please scan a QR code or enter a member ID.'); return; }
+    idInput.value = memberId;
+    showStatus('pending','Checking the Foundation member register…');
+    const { data, error } = await db.from('foundation_members').select('id,full_name,designation,district,state').eq('id', memberId).maybeSingle();
+    if (error) {
+      showStatus('bad','Could not check the member register. Please try again or contact the Foundation administrator.');
+      console.error(error);
+      return;
+    }
+    if (!data) {
+      showStatus('bad','INVALID ID — no matching member record was found in the Foundation register.');
+      return;
+    }
+    renderMember(data);
+  }
+  document.getElementById('verifyBtn').addEventListener('click', () => verify(idInput.value));
+  idInput.addEventListener('keydown', e => { if (e.key === 'Enter') verify(idInput.value); });
+
+  document.getElementById('startBtn').addEventListener('click', async () => {
+    if (!window.Html5Qrcode) {
+      message.textContent = 'Scanner library could not load. Use the manual member ID field.';
+      return;
+    }
+    try {
+      if (!scanner) scanner = new Html5Qrcode('reader');
+      const cameras = await Html5Qrcode.getCameras();
+      if (!cameras.length) throw new Error('No camera was found on this device.');
+      const preferred = cameras.find(c => /back|rear|environment/i.test(c.label)) || cameras[0];
+      await scanner.start(preferred.id, { fps: 10, qrbox: { width: 230, height: 230 } },
+        decodedText => {
+          scanner.stop().catch(() => {});
+          document.getElementById('stopBtn').disabled = true;
+          document.getElementById('startBtn').disabled = false;
+          verify(decodedText);
+        },
+        () => {});
+      document.getElementById('stopBtn').disabled = false;
+      document.getElementById('startBtn').disabled = true;
+      message.textContent = 'Camera is active. Point it at the member ID QR code.';
+    } catch (error) {
+      message.textContent = error.message || 'Camera could not start. Check browser camera permission.';
+    }
+  });
+  document.getElementById('stopBtn').addEventListener('click', async () => {
+    if (scanner) {
+      try { await scanner.stop(); } catch (_) {}
+    }
+    document.getElementById('stopBtn').disabled = true;
+    document.getElementById('startBtn').disabled = false;
+    message.textContent = 'Camera scanner stopped.';
+  });
+
+  // If the QR is opened directly by the phone camera, verify the member automatically.
+  const params = new URLSearchParams(location.search);
+  const directId = params.get('id') || params.get('member') || params.get('member_id');
+  if (directId) verify(directId);
+})();
+</script>
+</body>
+</html>
