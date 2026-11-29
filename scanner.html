@@ -89,20 +89,57 @@ a{color:var(--green)}.small{font-size:12px;color:var(--muted);margin-top:10px}
   function showStatus(kind, text) {
     result.innerHTML = `<div class="status ${kind}">${esc(text)}</div>`;
   }
+  function localDateISO() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  function displayDate(value) {
+    if (!value) return 'Not recorded';
+    const parts = String(value).slice(0, 10).split('-');
+    if (parts.length !== 3) return String(value);
+    return `${parts[2]}-${parts[1]}-${parts[0]}`;
+  }
   function renderMember(row) {
     const name = first(row,['full_name','name','member_name']) || 'Name not recorded';
     const designation = first(row,['designation','role']) || 'Not recorded';
     const state = first(row,['state','member_state']) || 'Not recorded';
     const district = first(row,['district']) || 'Not recorded';
+    const cardNumber = first(row,['card_number']) || 'Not recorded';
+    const memberStatus = String(first(row,['status']) || '').trim().toLowerCase();
+    const validUntil = String(first(row,['valid_until']) || '').slice(0, 10);
     const photoHtml = '<div class="photo">Photo not available</div>';
-    result.innerHTML = `<div class="status pending">RECORD FOUND — VALIDITY NOT CONFIRMED</div>
+
+    let statusClass = 'pending';
+    let statusText = 'RECORD FOUND — VALIDITY NOT CONFIRMED';
+    let explanation = 'A matching member record was found, but its membership status or expiry date is missing.';
+    if (memberStatus && memberStatus !== 'active') {
+      statusClass = 'bad';
+      statusText = 'INACTIVE MEMBERSHIP — ID CARD NOT VALID';
+      explanation = 'This member record is not marked active. Please contact the Foundation office.';
+    } else if (memberStatus === 'active' && validUntil && validUntil < localDateISO()) {
+      statusClass = 'bad';
+      statusText = 'EXPIRED ID CARD';
+      explanation = `This ID card expired on ${displayDate(validUntil)}. Please contact the Foundation office for renewal.`;
+    } else if (memberStatus === 'active' && validUntil) {
+      statusClass = 'good';
+      statusText = 'ACTIVE — ID CARD VALID';
+      explanation = `Membership is active. This ID card is valid through ${displayDate(validUntil)}.`;
+    }
+
+    result.innerHTML = `<div class="status ${statusClass}">${esc(statusText)}</div>
       <div class="member">${photoHtml}<div class="details"><h3>${esc(name)}</h3>
       <div class="detail"><b>Designation</b> ${esc(designation)}</div>
       <div class="detail"><b>State</b> ${esc(state)}</div>
       <div class="detail"><b>District</b> ${esc(district)}</div>
+      <div class="detail"><b>Card number</b> ${esc(cardNumber)}</div>
       <div class="detail"><b>Record ID</b> ${esc(row.id)}</div>
+      <div class="detail"><b>Membership status</b> ${esc(memberStatus ? memberStatus.toUpperCase() : 'Not recorded')}</div>
+      <div class="detail"><b>Valid until</b> ${esc(displayDate(validUntil))}</div>
       </div></div>
-      <p class="small">A matching member record was found. Active status and card expiry are not yet recorded by this verification page.</p>`;
+      <p class="small">${esc(explanation)}</p>`;
   }
   async function verify(raw) {
     const qrCode = String(raw || '').trim();
@@ -111,7 +148,7 @@ a{color:var(--green)}.small{font-size:12px;color:var(--muted);margin-top:10px}
     showStatus('pending','Checking the Foundation member register…');
     // Use a narrowly scoped database function rather than granting public
     // SELECT access to the entire members table.
-    const { data, error } = await db.rpc('verify_member_by_qr', {
+    const { data, error } = await db.rpc('verify_member_by_qr_v2', {
       p_qr_code: qrCode
     });
     if (error) {
